@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Link Shortener Pro</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline';">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 900px; margin: auto; padding: 40px; background: #eef2f3; }
+        .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.05); margin-bottom: 25px; }
+        h2 { color: #333; margin-top: 0; }
+        .input-group { display: flex; gap: 10px; margin-bottom: 15px; }
+        input { flex: 1; padding: 12px; border: 1px solid #ddd; border-radius: 6px; font-size: 16px; }
+        button { padding: 12px 25px; background: #007bff; color: white; border: none; border-radius: 6px; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #0056b3; }
+        .link-item { padding: 10px; border-bottom: 1px solid #eee; display: flex; justify-content: space-between; align-items: center; }
+        .link-item:hover { background: #f9f9f9; cursor: pointer; }
+        #chartContainer { height: 300px; }
+    </style>
+</head>
+<body>
+    <div class="card">
+        <h2>Create Short Link </h2>
+        <div class="input-group">
+            <input type="text" id="urlInput" placeholder="Enter Long URl">
+            <button onclick="shorten()">Short it</button>
+        </div>
+        <div id="result"></div>
+    </div>
+
+    <div class="card">
+        <h2>Analytics</h2>
+        <div id="chartContainer">
+            <canvas id="myChart">
+
+            </canvas>
+        </div>
+    </div>
+
+    <div class="card">
+        <h2> List Of links </h2>
+        <div id="linksList">Loading ... </div>
+    </div>
+    <div class="card" style="display: flex; flex-wrap: wrap; gap: 20px;">
+    <div style="flex: 1; min-width: 300px;"><canvas id="myChart"></canvas></div>
+    <div style="flex: 1; min-width: 300px;"><canvas id="deviceChart"></canvas></div>
+</div>
+
+    <script>
+    let myChart = null;
+
+    async function shorten() {
+        const urlInput = document.getElementById('urlInput');
+        const resultDiv = document.getElementById('result');
+        
+        if(!urlInput.value) return alert("Please Enter a link");
+
+        try {
+            const res = await fetch(`/shorten?original_url=${encodeURIComponent(urlInput.value)}`, {method: 'POST'});
+            const data = await res.json();
+            
+            resultDiv.innerHTML = `
+                <div style="margin-top:15px; color:#28a745; padding:10px; background:#e9f7ef; border-radius:5px;">
+                    <strong>Short Link is ready : </strong> 
+                    <a href="${data.short_url}" target="_blank" style="color:#1e7e34; font-weight:bold;">${data.short_url}</a>
+                </div>`;
+            
+            await loadAllLinks();
+            
+        } catch (err) {
+            console.error("Error to create link : ", err);
+            resultDiv.innerHTML = "<span style='color:red;'> Error to connect to server</span>";
+        }
+    }
+
+    async function loadAllLinks() {
+        try {
+            const res = await fetch('/all-links');
+            const links = await res.json();
+            const listDiv = document.getElementById('linksList');
+            if (!listDiv) return;
+
+            listDiv.innerHTML = '';
+            const uniqueMap = new Map();
+            
+            links.forEach(link => {
+
+                let clean = link.original_url.trim().toLowerCase().replace(/\/+$/, "");
+                clean = clean.replace("www.", "");
+                uniqueMap.set(clean, link.short_code);
+            });
+
+            uniqueMap.forEach((code, url) => {
+                const displayUrl = url.replace('https://', '').replace('http://', '');
+                const item = document.createElement('div');
+                item.className = 'link-item';
+                item.style = "display:flex; justify-content:space-between; align-items:center; padding:12px; border-bottom:1px solid #eee; background:white; margin-bottom:5px; border-radius:5px; box-shadow: 0 1px 3px rgba(0,0,0,0.05);";
+                
+                item.innerHTML = `
+                    <div style="display:flex; flex-direction:column">
+                        <span style="font-weight:bold; color:#333">${displayUrl}</span>
+                        <small style="color:#888">Code : ${code}</small>
+                    </div>
+                    <button onclick="updateStats('${code}')" style="background:#28a745; color:white; border:none; padding:8px 15px; border-radius:4px; cursor:pointer; font-weight:bold;">Analytic</button>
+                `;
+                listDiv.appendChild(item);
+            });
+        } catch (err) {
+            console.error("Error to load site : ", err);
+        }
+    }
+
+    async function updateStats(code) {
+    try {
+        const res = await fetch(`/stats/${code}`);
+        if (!res.ok) throw new Error("Server error");
+        const data = await res.json();
+
+        if (data.total_clicks === 0) {
+            alert("any link didnt click yet");
+            return;
+        }
+
+        const ctx1 = document.getElementById('myChart').getContext('2d');
+        if (window.chart1) window.chart1.destroy();
+        window.chart1 = new Chart(ctx1, {
+            type: 'bar',
+            data: {
+                labels: Object.keys(data.country_stats),
+                datasets: [{
+                    label: 'views base on country',
+                    data: Object.values(data.country_stats),
+                    backgroundColor: '#4e73df'
+                }]
+            }
+        });
+
+        const ctx2 = document.getElementById('deviceChart').getContext('2d');
+        if (window.chart2) window.chart2.destroy();
+        window.chart2 = new Chart(ctx2, {
+            type: 'doughnut',
+            data: {
+                labels: Object.keys(data.browser_stats),
+                datasets: [{
+                    data: Object.values(data.browser_stats),
+                    backgroundColor: ['#1cc88a', '#36b9cc', '#f6c23e', '#e74a3b']
+                }]
+            },
+            options: { plugins: { title: { display: true, text: 'browseres used' } } }
+        });
+
+    } catch (err) {
+        console.error("Error drawing charts:", err);
+        alert("error to recieve data");
+    }
+}
+
+    window.onload = loadAllLinks;
+</script>
+</body>
+</html>
